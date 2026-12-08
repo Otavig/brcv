@@ -111,44 +111,42 @@ public final class PixValidator {
         Type type = Type.UNKNOWN;
         PixKey.Type keyType = null;
 
-        String template = Tlv.find(tags, "26");
-        if (template == null) {
-            errors.add("Tag 26 (Merchant Account Information) is missing");
+        Pix.PixAccount pixAccount = Pix.findPixAccount(tags, bytes);
+        if (pixAccount == null) {
+            errors.add("No Merchant Account Information template (tags 26-51) with GUI " + Pix.PIX_GUI + " was found");
         } else {
-            List<Tlv> account = null;
-            try {
-                account = Tlv.parse(template, bytes);
-            } catch (IllegalArgumentException e) {
-                errors.add("Tag 26 is malformed: " + e.getMessage());
-            }
-            if (account != null) {
+            String id = pixAccount.id();
+            List<Tlv> account = pixAccount.parseError() == null ? pixAccount.fields() : null;
+            if (account == null) {
+                errors.add("Tag " + id + " is malformed: " + pixAccount.parseError());
+            } else {
                 String gui = Tlv.find(account, "00");
                 if (gui == null) {
-                    errors.add("Tag 26.00 (GUI) is missing; it must be br.gov.bcb.pix");
-                } else if (!gui.equalsIgnoreCase("br.gov.bcb.pix")) {
-                    errors.add("Tag 26.00 (GUI) must be br.gov.bcb.pix (found " + gui + ")");
-                } else if (!gui.equals("br.gov.bcb.pix")) {
-                    warnings.add("Tag 26.00 (GUI) should be lowercase: br.gov.bcb.pix");
+                    errors.add("Tag " + id + ".00 (GUI) is missing; it must be " + Pix.PIX_GUI);
+                } else if (!gui.equalsIgnoreCase(Pix.PIX_GUI)) {
+                    errors.add("Tag " + id + ".00 (GUI) must be " + Pix.PIX_GUI + " (found " + gui + ")");
+                } else if (!gui.equals(Pix.PIX_GUI)) {
+                    warnings.add("Tag " + id + ".00 (GUI) should be lowercase: " + Pix.PIX_GUI);
                 }
 
                 String key = Tlv.find(account, "01");
                 String url = Tlv.find(account, "25");
 
                 if (key != null && url != null) {
-                    errors.add("Tag 26 has both a Pix key (26.01) and a payload URL (26.25); use only one");
+                    errors.add("Tag " + id + " has both a Pix key (" + id + ".01) and a payload URL (" + id + ".25); use only one");
                 } else if (key == null && url == null) {
-                    errors.add("Tag 26 needs a Pix key (26.01) for static or a payload URL (26.25) for dynamic");
+                    errors.add("Tag " + id + " needs a Pix key (" + id + ".01) for static or a payload URL (" + id + ".25) for dynamic");
                 } else if (key != null) {
                     type = Type.STATIC;
                     keyType = PixKey.detect(key);
                     if (keyType == null) {
-                        errors.add(invalidKeyMessage(key));
+                        errors.add(invalidKeyMessage(id, key));
                     }
                 } else {
                     type = Type.DYNAMIC;
-                    checkUrl(url, errors, warnings);
+                    checkUrl(id, url, errors, warnings);
                     if (Tlv.find(account, "02") != null) {
-                        warnings.add("Tag 26.02 (description) is not used in dynamic Pix");
+                        warnings.add("Tag " + id + ".02 (description) is not used in dynamic Pix");
                     }
                     if ("11".equals(initiation)) {
                         warnings.add("Dynamic Pix normally has tag 01 = 12 or no tag 01");
@@ -228,37 +226,37 @@ public final class PixValidator {
         return true;
     }
 
-    private static String invalidKeyMessage(String key) {
+    private static String invalidKeyMessage(String id, String key) {
         if (key.length() > PixKey.MAX_LENGTH) {
-            return "Tag 26.01 (Pix key) is longer than " + PixKey.MAX_LENGTH + " characters";
+            return "Tag " + id + ".01 (Pix key) is longer than " + PixKey.MAX_LENGTH + " characters";
         }
         if (key.matches("\\d{10,13}")) {
-            return "Tag 26.01 (Pix key) '" + key + "' is not a valid CPF; phone keys must use the +55DDDNUMBER format";
+            return "Tag " + id + ".01 (Pix key) '" + key + "' is not a valid CPF; phone keys must use the +55DDDNUMBER format";
         }
-        return "Tag 26.01 (Pix key) '" + key
+        return "Tag " + id + ".01 (Pix key) '" + key
                 + "' is not a valid CPF, CNPJ, phone (+55...), e-mail or random key (UUID)";
     }
 
-    private static void checkUrl(String url, List<String> errors, List<String> warnings) {
+    private static void checkUrl(String id, String url, List<String> errors, List<String> warnings) {
         if (url.isEmpty()) {
-            errors.add("Tag 26.25 (payload URL) is empty");
+            errors.add("Tag " + id + ".25 (payload URL) is empty");
             return;
         }
         String host = url;
         String lower = url.toLowerCase();
         if (lower.startsWith("http://")) {
-            errors.add("Tag 26.25 (payload URL) must be HTTPS");
+            errors.add("Tag " + id + ".25 (payload URL) must be HTTPS");
             return;
         }
         if (lower.startsWith("https://")) {
-            warnings.add("Tag 26.25 (payload URL) should not include the https:// prefix");
+            warnings.add("Tag " + id + ".25 (payload URL) should not include the https:// prefix");
             host = url.substring(8);
         }
         if (!URL.matcher(host).matches()) {
-            errors.add("Tag 26.25 (payload URL) is not valid: " + url);
+            errors.add("Tag " + id + ".25 (payload URL) is not valid: " + url);
         }
         if (url.length() > 77) {
-            warnings.add("Tag 26.25 (payload URL) is longer than the recommended 77 characters");
+            warnings.add("Tag " + id + ".25 (payload URL) is longer than the recommended 77 characters");
         }
     }
 

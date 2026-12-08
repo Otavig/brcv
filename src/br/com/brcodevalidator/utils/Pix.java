@@ -42,6 +42,8 @@ public class Pix {
         Map.entry("64.02", "Alternate Merchant City")
     );
 
+    static final String PIX_GUI = "br.gov.bcb.pix";
+
     private static final Pattern TXID = Pattern.compile("[A-Za-z0-9]{1,25}");
 
     private record Parsed(List<Tlv> tags, boolean bytes) { }
@@ -95,15 +97,8 @@ public class Pix {
     }
 
     private static List<Tlv> account(List<Tlv> tags, boolean bytes) {
-        String value = Tlv.find(tags, "26");
-        if (value == null) {
-            return List.of();
-        }
-        try {
-            return Tlv.parse(value, bytes);
-        } catch (IllegalArgumentException e) {
-            return List.of();
-        }
+        PixAccount account = findPixAccount(tags, bytes);
+        return account == null ? List.of() : account.fields();
     }
 
 
@@ -164,7 +159,7 @@ public class Pix {
             throw new IllegalArgumentException("txid must have 1 to 25 letters or digits (or ***)");
         }
 
-        String account = Tlv.build("00", "br.gov.bcb.pix");
+        String account = Tlv.build("00", PIX_GUI);
         if (key != null) {
             key = PixKey.normalize(key);
             if (!PixKey.isValid(key)) {
@@ -295,6 +290,12 @@ public class Pix {
             return name;
         }
         int dot = path.indexOf('.');
+        if (dot > 0 && isAccountTag(path.substring(0, dot))) {
+            String shared = NAMES.get("26" + path.substring(dot));
+            if (shared != null) {
+                return shared;
+            }
+        }
         if (dot < 0) {
             int number = Integer.parseInt(path);
             if (number >= 2 && number <= 25) {
@@ -348,5 +349,48 @@ public class Pix {
 
     private static String quote(String text) {
         return "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    record PixAccount(String id, List<Tlv> fields, String parseError) {
+    }
+
+    static PixAccount findPixAccount(List<Tlv> tags, boolean bytes) {
+        PixAccount pix = null;
+        PixAccount fallback = null;
+
+        for (Tlv t : tags) {
+            if (pix == null && isAccountTag(t.tag)) {
+                PixAccount candidate = parseAccount(t, bytes);
+                if (hasPixGui(candidate)) {
+                    pix = candidate;
+                } else if (fallback == null || (t.tag.equals("26") && !fallback.id().equals("26"))) {
+                    fallback = candidate;
+                }
+            }
+        }
+
+        return pix != null ? pix : fallback;
+    }
+
+    private static PixAccount parseAccount(Tlv t, boolean bytes) {
+        try {
+            return new PixAccount(t.tag, Tlv.parse(t.value, bytes), null);
+        } catch (IllegalArgumentException e) {
+            return new PixAccount(t.tag, List.of(), e.getMessage());
+        }
+    }
+
+    private static boolean hasPixGui(PixAccount account) {
+        String gui = Tlv.find(account.fields(), "00");
+        return gui != null && gui.equalsIgnoreCase(PIX_GUI);
+    }
+
+    private static boolean isAccountTag(String tag) {
+        try {
+            int n = Integer.parseInt(tag);
+            return n >= 26 && n <= 51;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 }
